@@ -1,0 +1,89 @@
+"""Claude Inject - write notes generated outside FL into the piano roll.
+
+FL's embedded Python can READ anywhere (only writes are sandboxed), so this
+script reads a payload file produced by the Claude side and turns it into real
+piano roll notes.
+
+Payload (JSON), times in BEATS so it is PPQ-independent:
+  {"name": "...", "notes": [{"t":0.0,"len":0.5,"num":62,"vel":0.8,
+                             "pan":0.5,"color":0,"slide":false,"porta":false}, ...]}
+"""
+import flpianoroll as flp
+import json
+import os
+
+# NOTE: piano roll scripts are exec'd from a string, so __file__ does not exist.
+PAYLOAD_DIR = os.path.expanduser(
+    "~/Documents/Image-Line/FL Studio/Settings/Piano roll scripts/_claude")
+PAYLOAD = os.path.join(PAYLOAD_DIR, "payload.json")
+
+
+def load_payload():
+    try:
+        with open(PAYLOAD, "r") as f:
+            return json.load(f)
+    except Exception as e:
+        return {"name": "<unreadable: %s>" % e, "notes": []}
+
+
+def createDialog():
+    data = load_payload()
+    n = len(data.get("notes", []))
+    form = flp.ScriptDialog(
+        "Claude Inject",
+        "Payload: %s  (%d notes)\n\n"
+        "Reads _claude/payload.json and writes it into this piano roll.\n"
+        "Transpose in semitones, shift in beats, scale velocity.\n"
+        "'Replace' clears existing notes first." % (data.get("name", "?"), n))
+    form.AddInputKnobInt("Transpose", 0, -24, 24)
+    form.AddInputKnob("Shift (beats)", 0.0, -16.0, 16.0)
+    form.AddInputKnob("Velocity scale", 1.0, 0.1, 2.0)
+    form.AddInputKnob("Length scale", 1.0, 0.1, 4.0)
+    form.AddInputCheckbox("Replace existing", False)
+    form.AddInputCheckbox("Selected only marker", False)
+    return form
+
+
+def apply(form):
+    data = load_payload()
+    notes = data.get("notes", [])
+    if not notes:
+        flp.Utils.ShowMessage("Claude Inject: payload is empty or unreadable.\n%s"
+                              % PAYLOAD)
+        return
+
+    transpose = int(round(form.GetInputValue("Transpose")))
+    shift = float(form.GetInputValue("Shift (beats)"))
+    velscale = float(form.GetInputValue("Velocity scale"))
+    lenscale = float(form.GetInputValue("Length scale"))
+    replace = bool(form.GetInputValue("Replace existing"))
+
+    ppq = flp.score.PPQ
+    if replace:
+        flp.score.clearNotes(True)
+
+    added = 0
+    total = len(notes)
+    for i, d in enumerate(notes):
+        if (i & 255) == 0:
+            flp.Utils.ProgressMsg("Claude Inject", i, total)
+        num = int(d.get("num", 60)) + transpose
+        if num < 0 or num > 131:
+            continue
+        t = (float(d.get("t", 0.0)) + shift) * ppq
+        if t < 0:
+            continue
+        note = flp.Note()
+        note.number = num
+        note.time = int(round(t))
+        note.length = max(1, int(round(float(d.get("len", 0.25)) * lenscale * ppq)))
+        note.velocity = min(1.0, max(0.0, float(d.get("vel", 0.8)) * velscale))
+        note.pan = float(d.get("pan", 0.5))
+        note.color = int(d.get("color", 0)) & 15
+        note.release = float(d.get("release", 0.5))
+        note.slide = bool(d.get("slide", False))
+        note.porta = bool(d.get("porta", False))
+        flp.score.addNote(note)
+        added += 1
+
+    flp.Utils.log("Claude Inject: added %d notes from %s" % (added, data.get("name")))

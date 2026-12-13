@@ -1,0 +1,3 @@
+#!/bin/sh
+# Start the FL Coach panel (it starts the coach engine by itself).
+exec open "$(dirname "$0")/coach/app/FL Coach.app"

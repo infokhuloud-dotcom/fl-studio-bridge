@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FL Coach</title>
+<style>
+  :root {
+    --bg: #14171c; --panel: #1c2027; --panel2: #232831; --line: #2e3440;
+    --text: #e8eaee; --dim: #8d95a3; --accent: #ff8a2a; --accent-ink: #1a1206;
+    --good: #5fd38d; --info: #6fb3ff; --warn: #ffc24a; --bad: #ff6b6b;
+    --note: #7ddf9a; --note-bad: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 13px/1.45 -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif;
+         display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  header { padding: 10px 12px 8px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .top { display: flex; align-items: center; gap: 8px; }
+  .brand { font-weight: 700; letter-spacing: .02em; }
+  .brand b { color: var(--accent); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; }
+  .dot.on { background: var(--good); } .dot.off { background: var(--bad); } .dot.mid { background: var(--warn); }
+  .status { color: var(--dim); font-size: 11.5px; margin-left: auto; text-align: right; }
+  .facts { display: grid; grid-template-columns: auto 1fr 1fr; gap: 6px; margin-top: 8px; align-items: stretch; }
+  .fact { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; min-width: 0; }
+  .fact label { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); }
+  .fact .v { font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .fact select { background: transparent; border: 0; padding: 0; font-size: 14px; font-weight: 650; width: 100%; outline: none; }
+  .fact select option { background: var(--panel2); }
+  main { flex: 1; overflow-y: auto; padding: 10px 12px 4px; }
+  h2 { font-size: 10.5px; text-transform: uppercase; letter-spacing: .1em; color: var(--dim);
+       margin: 14px 0 6px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  h2:first-child { margin-top: 2px; }
+  h2 .sub { text-transform: none; letter-spacing: 0; margin-left: auto; font-weight: 400; }
+  .banner { background: #2b2414; border: 1px solid #5a4717; color: #ffe2a6; border-radius: 8px;
+            padding: 8px 10px; margin-bottom: 8px; }
+  .banner.bad { background: #2c1717; border-color: #5c2626; color: #ffc9c9; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--dim);
+          border-radius: 8px; padding: 8px 10px; margin-bottom: 6px; }
+  .card.error { border-left-color: var(--bad); } .card.warn { border-left-color: var(--warn); }
+  .card.info { border-left-color: var(--info); } .card.good { border-left-color: var(--good); }
+  .card .t { font-weight: 620; }
+  .card .w { color: #c3c8d2; margin-top: 3px; }
+  .card .row { display: flex; align-items: center; gap: 8px; margin-top: 7px; }
+  .card .src { font-size: 11px; color: var(--dim); margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
+  .btn { background: var(--panel2); border: 1px solid var(--line); border-radius: 7px; padding: 5px 10px; cursor: pointer; }
+  .btn:hover { border-color: #4a5364; }
+  .btn.pri { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 650; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .quick { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .empty { color: var(--dim); padding: 4px 0 2px; }
+  canvas { width: 100%; height: 130px; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  .grid { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; overflow-x: auto; }
+  .grow { display: flex; align-items: center; gap: 6px; height: 16px; }
+  .grow .n { width: 78px; flex: none; font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cells { display: flex; gap: 1.5px; }
+  .cells i { width: 7px; height: 10px; border-radius: 1.5px; background: #2a303b; display: block; }
+  .cells i.b { background: #353c49; } .cells i.x { background: var(--accent); }
+  .cells i.gap { margin-left: 3px; }
+  details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+  details summary { cursor: pointer; font-weight: 620; }
+  details ul { margin: 6px 0 2px; padding-left: 18px; color: #c3c8d2; }
+  details p { margin: 6px 0 0; color: #c3c8d2; }
+  .msg { margin-bottom: 8px; }
+  .msg .who { font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); }
+  .msg.you .body { color: #c3c8d2; }
+  .msg .body { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .msg .res { color: var(--good); margin-top: 4px; white-space: pre-wrap; }
+  .msg .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .typing::after { content: "▍"; animation: blink 1s steps(2) infinite; color: var(--accent); }
+  @keyframes blink { 50% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .typing::after { animation: none; } }
+  footer { border-top: 1px solid var(--line); background: var(--panel); padding: 8px 12px 10px; }
+  .ask { display: flex; gap: 6px; align-items: flex-end; }
+  textarea { flex: 1; resize: none; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px;
+             padding: 7px 9px; min-height: 36px; max-height: 110px; outline: none; }
+  .opts { display: flex; gap: 10px; white-space: nowrap; margin-top: 6px; color: var(--dim); font-size: 11.5px; align-items: center; }
+  .opts label { display: flex; gap: 4px; align-items: center; cursor: pointer; }
+  .opts select { background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 1px 4px; font-size: 11.5px; }
+  .toast { position: fixed; left: 12px; right: 12px; bottom: 96px; background: #10131a; border: 1px solid var(--line);
+           border-radius: 8px; padding: 8px 10px; box-shadow: 0 6px 24px rgba(0,0,0,.5); display: none; z-index: 5; }
+  .toast.bad { border-color: #5c2626; color: #ffc9c9; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <span class="dot" id="dot"></span>
+    <span class="brand">FL <b>Coach</b></span>
+    <span class="status" id="status">connecting…</span>
+  </div>
+  <div class="facts">
+    <div class="fact"><label>Tempo</label><div class="v" id="tempo">–</div></div>
+    <div class="fact"><label for="key">Key <span id="keyhint"></span></label>
+      <select id="key" title="Auto-detect, or lock the key you are writing in"></select></div>
+    <div class="fact"><label for="genre">Making</label><select id="genre"></select></div>
+  </div>
+</header>
+
+<main id="main">
+  <div id="banner"></div>
+
+  <h2>Live corrections <span class="sub" id="watching"></span></h2>
+  <div id="findings"></div>
+
+  <h2 id="rollh">Your notes</h2>
+  <canvas id="roll" width="760" height="260" aria-label="Notes in the open piano roll; red notes are out of key"></canvas>
+
+  <h2>Step sequencer</h2>
+  <div id="grid"></div>
+
+  <h2>Lay it down for me</h2>
+  <div class="quick">
+    <button class="btn" data-act='{"type":"drums"}' id="qdrums">Drum pattern</button>
+    <button class="btn" data-act='{"type":"generate","what":"808"}'>808 line</button>
+    <button class="btn" data-act='{"type":"generate","what":"melody"}'>Melody idea</button>
+    <button class="btn" data-act='{"type":"generate","what":"chords"}'>Chord progression</button>
+    <button class="btn" id="qtempo">Set tempo</button>
+    <button class="btn" id="qread">Re-read my notes</button>
+  </div>
+
+  <h2>Genre guide</h2>
+  <details id="guide"></details>
+
+  <h2>Ask your coach</h2>
+  <div id="chat"></div>
+</main>
+
+<footer>
+  <div class="ask">
+    <textarea id="q" rows="1" placeholder="Ask anything - “what am I doing wrong?”, “lay a drill hat pattern”, “fix my melody”"></textarea>
+    <button class="btn pri" id="send">Ask</button>
+  </div>
+  <div class="opts">
+    <label title="Attach a screenshot so the coach can see plugins, mixer and playlist too"><input type="checkbox" id="screen"> see screen</label>
+    <label title="Read the piano roll automatically after each edit"><input type="checkbox" id="live"> live</label>
+    <label><select id="model" title="Brain: haiku = fastest, sonnet = balanced, opus = deepest review"><option>haiku</option><option>sonnet</option><option>opus</option></select></label>
+    <button class="btn" id="review" style="margin-left:auto;padding:2px 8px">Review beat</button>
+  </div>
+</footer>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let st = null, rev = -1, toastTimer = null;
+
+let KEYS = [];
+
+function toast(msg, bad) {
+  const t = $("toast"); t.textContent = msg; t.className = "toast" + (bad ? " bad" : "");
+  t.style.display = "block"; clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.style.display = "none", bad ? 9000 : 4500);
+}
+async function post(path, body) {
+  try {
+    const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+    return await r.json();
+  } catch (e) { return {ok: false, msg: "Coach is not running."}; }
+}
+async function act(path, body, btn) {
+  if (btn) btn.disabled = true;
+  const r = await post(path, body);
+  if (btn) btn.disabled = false;
+  if (r.msg) toast(r.msg, !r.ok);
+  refresh();
+}
+
+function renderHeader() {
+  const on = st.bridge === "online";
+  $("dot").className = "dot " + (on ? (st.link === "armed" ? "on" : "mid") : "off");
+  $("status").textContent = !on ? (st.bridge === "offline" ? "FL Studio not connected" : "connecting…")
+    : (st.playing ? "▶ playing · " : "") + "pattern " + st.pattern + (st.pattern_name ? " “" + st.pattern_name + "”" : "");
+  $("tempo").textContent = st.tempo ? (Math.round(st.tempo * 10) / 10) + " BPM" : "–";
+  KEYS = st.key_options;
+  const ks = $("key"), want = st.key_locked ? st.key : "";
+  const auto = "Auto" + (st.key && !st.key_locked ? ": " + st.key : "");
+  if (ks.dataset.auto !== auto || !ks.options.length) {
+    ks.innerHTML = `<option value="">${esc(auto)}</option>` + KEYS.map(k => `<option>${k}</option>`).join("");
+    ks.dataset.auto = auto;
+  }
+  if (document.activeElement !== ks) ks.value = KEYS.includes(want) ? want : "";
+  $("keyhint").textContent = st.key_locked ? "· locked" : (st.key_info ? "· " + Math.round(st.key_info.confidence * 100) + "% sure" : "");
+  const gs = $("genre");
+  if (!gs.options.length) gs.innerHTML = Object.entries(st.genres).map(([g, v]) => `<option value="${g}">${esc(v.label)}</option>`).join("");
+  if (document.activeElement !== gs) gs.value = st.genre;
+  $("live").checked = st.live; $("model").value = st.model;
+  const g = st.genres[st.genre];
+  $("qdrums").textContent = g.label + " drums";
+  $("qtempo").textContent = "Set " + g.bpm_default + " BPM";
+  $("qtempo").dataset.bpm = g.bpm_default;
+}
+
+function renderBanner() {
+  let h = "";
+  if (st.bridge === "offline")
+    h = `<div class="banner bad"><b>FL Studio is not answering.</b> Open FL Studio; in Options → MIDI settings the input “Claude Bridge Bus 1” must be enabled with controller type “Claude Bridge”.</div>`;
+  else if (st.link === "blocked")
+    h = `<div class="banner bad"><b>I cannot reach the piano roll.</b> ${esc(st.link_msg)}</div>`;
+  else if (st.link !== "armed")
+    h = `<div class="banner"><b>One click to let me read your notes:</b> ${esc(st.link_msg || "Open a piano roll, click the wrench (Tools) at its top-left, then Scripts → Claude Coach. Once per FL session.")}</div>`;
+  $("banner").innerHTML = h;
+  $("watching").textContent = st.bridge !== "online" ? "" :
+    st.link === "armed" ? (st.live ? "watching " + (st.pr_focused ? "piano roll" : "session") : "live watch off") : "drums + tempo only";
+}
+
+function renderFindings() {
+  const f = st.findings;
+  if (!f.length) {
+    $("findings").innerHTML = `<div class="empty">${st.bridge === "online" ? "Nothing to correct yet. Place some notes or steps and I will check them as you go." : "Waiting for FL Studio."}</div>`;
+    return;
+  }
+  $("findings").innerHTML = f.map(x => `
+    <div class="card ${x.sev}">
+      <div class="t">${esc(x.title)}</div>
+      <div class="w">${esc(x.why)}</div>
+      ${x.fix_label || x.where ? `<div class="row">
+        ${x.fix_label ? `<button class="btn pri" data-fix="${esc(x.id)}" data-src="${esc(x.src)}">${esc(x.fix_label)}</button>` : ""}
+        <span class="src">${esc(x.src === "drums" ? "step sequencer" : (x.where || ""))}</span></div>` : ""}
+    </div>`).join("");
+}
+
+function renderRoll() {
+  const c = $("roll"), g = c.getContext("2d"), W = c.width, H = c.height;
+  g.clearRect(0, 0, W, H);
+  const r = st.roll;
+  $("rollh").innerHTML = "Your notes" + (r ? ` <span class="sub">${esc(r.name)} · ${r.notes.length} notes</span>` : "");
+  g.font = "22px -apple-system, sans-serif"; g.fillStyle = "#8d95a3";
+  if (!r || !r.notes.length) { g.fillText(r ? "This piano roll is empty." : "Open a piano roll and I will draw what I see here.", 20, H / 2 + 6); return; }
+  let lo = 200, hi = 0, end = 0;
+  for (const n of r.notes) { lo = Math.min(lo, n[0]); hi = Math.max(hi, n[0]); end = Math.max(end, n[1] + n[2]); }
+  lo -= 2; hi += 2;
+  const bars = Math.max(1, Math.ceil(end / (r.ppq * 4))), total = bars * r.ppq * 4;
+  const x = t => 8 + t / total * (W - 16), rowH = Math.min(22, (H - 16) / (hi - lo + 1)), y = n => H - 8 - (n - lo + 1) * rowH;
+  g.strokeStyle = "#2e3440"; g.lineWidth = 1;
+  for (let b = 0; b <= bars * 4; b++) { g.globalAlpha = b % 4 ? .35 : 1; g.beginPath(); g.moveTo(x(b * r.ppq), 4); g.lineTo(x(b * r.ppq), H - 4); g.stroke(); }
+  g.globalAlpha = 1;
+  for (const n of r.notes) {
+    g.fillStyle = n[3] ? "#ff6b6b" : "#7ddf9a";
+    const w = Math.max(5, x(n[1] + n[2]) - x(n[1]) - 1);
+    g.fillRect(x(n[1]), y(n[0]), w, Math.max(6, rowH - 2));
+    if (rowH >= 14 && (w > 34 || n[3])) { g.fillStyle = n[3] ? "#ffd0d0" : "#0f2417"; g.font = "600 13px -apple-system, sans-serif";
+      g.fillText(n[4], n[3] && w <= 34 ? x(n[1]) + w + 4 : x(n[1]) + 3, y(n[0]) + rowH - 6); }
+  }
+}
+
+function renderGrid() {
+  if (!st.channels.length) { $("grid").innerHTML = `<div class="empty">No named drum channels or steps in this pattern yet. Name channels Kick, Clap, Snare, Hat, 808 and I can read and write them.</div>`; return; }
+  $("grid").innerHTML = `<div class="grid">` + st.channels.map(c => `
+    <div class="grow"><span class="n" title="${esc(c.name)}">${esc(c.name)}</span><span class="cells">` +
+      [...c.steps].map((s, i) => `<i class="${s === "x" ? "x" : (Math.floor(i / 4) % 2 ? "b" : "")}${i && i % 16 === 0 ? " gap" : ""}"></i>`).join("") +
+    `</span></div>`).join("") + `</div>`;
+}
+
+function renderGuide() {
+  const d = $("guide"), g = st.genres[st.genre], open = d.open;
+  d.innerHTML = `<summary>How to build ${esc(g.label)} · ${g.bpm[0]}–${g.bpm[1]} BPM</summary>
+    <p>${esc(g.feel)}</p><ul>${g.tips.map(t => `<li>${esc(t)}</li>`).join("")}</ul>`;
+  d.open = open;
+}
+
+function renderChat() {
+  const main = $("main"), stick = main.scrollHeight - main.scrollTop - main.clientHeight < 60;
+  $("chat").innerHTML = st.chat.length ? st.chat.map((m, i) => `
+    <div class="msg ${m.role}"><div class="who">${m.role === "you" ? "You" : "Coach"}</div>
+      <div class="body ${m.pending ? "typing" : ""}">${esc(m.text || (m.pending ? "thinking…" : ""))}</div>
+      ${(m.results || []).length ? `<div class="res">${esc(m.results.join("\n"))}</div>` : ""}
+      ${(m.actions || []).length ? `<div class="acts">${m.actions.map(a => `<button class="btn pri" data-msg="${i}" data-idx="${a.idx}">${esc(a.label)}</button>`).join("")}</div>` : ""}
+    </div>`).join("") : `<div class="empty">Try: “what BPM for drill and how do I lay the hats?” or “what's wrong with this melody?”</div>`;
+  $("send").disabled = st.busy;
+  if (stick && st.chat.length) main.scrollTop = main.scrollHeight;
+}
+
+async function refresh() {
+  let s;
+  try { s = await (await fetch("/state")).json(); } catch (e) {
+    $("dot").className = "dot off"; $("status").textContent = "coach stopped"; return; }
+  if (s.rev === rev && st) { st = s; return; }
+  st = s; rev = s.rev;
+  renderHeader(); renderBanner(); renderFindings(); renderRoll(); renderGrid(); renderGuide(); renderChat();
+}
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.fix) return act("/fix", {id: b.dataset.fix, src: b.dataset.src}, b);
+  if (b.dataset.act) return act("/do", {action: JSON.parse(b.dataset.act)}, b);
+  if (b.dataset.msg) return act("/chat-action", {msg: +b.dataset.msg, idx: +b.dataset.idx}, b);
+  if (b.id === "qtempo") return act("/do", {action: {type: "tempo", bpm: +b.dataset.bpm}}, b);
+  if (b.id === "qread") { post("/read"); toast("Reading the open piano roll…"); return; }
+  if (b.id === "review") return send("Review my whole beat so far. What is working, what are the two or three most important things to fix or add next, and why?");
+  if (b.id === "send") return send();
+});
+function send(text) {
+  const q = $("q"), t = (text || q.value).trim();
+  if (!t || (st && st.busy)) return;
+  if (!text) { q.value = ""; q.style.height = ""; }
+  post("/ask", {text: t, screen: $("screen").checked}).then(refresh);
+}
+$("q").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+$("q").addEventListener("input", e => { e.target.style.height = ""; e.target.style.height = Math.min(110, e.target.scrollHeight) + "px"; });
+$("key").addEventListener("change", e => post("/settings", {key: e.target.value}).then(refresh));
+$("genre").addEventListener("change", e => post("/settings", {genre: e.target.value}).then(refresh));
+$("live").addEventListener("change", e => post("/settings", {live: e.target.checked}).then(refresh));
+$("model").addEventListener("change", e => post("/settings", {model: e.target.value}).then(refresh));
+refresh(); setInterval(refresh, 600);
+</script>
+</body>
+</html>

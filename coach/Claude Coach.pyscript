@@ -1,0 +1,144 @@
+"""Claude Coach - the piano roll end of the FL Coach.
+
+Runs with NO dialog. Every run:
+  1. reads _claude/coach_cmd.json   (written by the coach app)
+  2. optionally applies note edits  (fix / add / delete / clear)
+  3. writes _claude/coach_out.json  with every note now in this piano roll
+
+A command is applied at most once: if its id matches the id already in
+coach_out.json the run is treated as a plain read, so pressing Cmd+Opt+Y by
+hand can never apply the same edit twice.
+
+Installed copy lives in  FL Studio/Settings/Piano roll scripts/ ; the source of
+truth is coach/Claude Coach.pyscript in this repo (the coach installs it)
+"""
+import flpianoroll as flp
+import json
+import os
+import time
+
+# Piano roll scripts are exec'd from a string: __file__ does not exist, and
+# FL only lets them write inside the Piano roll scripts folder.
+_DIR = os.path.expanduser(
+    "~/Documents/Image-Line/FL Studio/Settings/Piano roll scripts/_claude")
+_CMD = os.path.join(_DIR, "coach_cmd.json")
+_OUT = os.path.join(_DIR, "coach_out.json")
+
+
+def _load(path):
+    try:
+        with open(path, "r") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _dump_notes():
+    out = []
+    for i in range(flp.score.noteCount):
+        n = flp.score.getNote(i)
+        out.append({"i": i, "num": int(n.number), "t": int(n.time),
+                    "len": int(n.length), "vel": round(float(n.velocity), 3),
+                    "sel": bool(n.selected), "muted": bool(n.muted),
+                    "slide": bool(n.slide), "porta": bool(n.porta),
+                    "color": int(n.color)})
+    return out
+
+
+def _find(ref):
+    """Locate the note an edit refers to. The index is only a hint: the note
+    must still have the pitch and start time the coach saw, otherwise we look
+    for it, and if it is gone the edit is skipped rather than guessed."""
+    cnt = flp.score.noteCount
+    i = int(ref.get("i", -1))
+    num, t = ref.get("num"), ref.get("t")
+    if 0 <= i < cnt:
+        n = flp.score.getNote(i)
+        if (num is None or int(n.number) == int(num)) and \
+           (t is None or int(n.time) == int(t)):
+            return i
+    for j in range(cnt):
+        n = flp.score.getNote(j)
+        if num is not None and t is not None and \
+           int(n.number) == int(num) and int(n.time) == int(t):
+            return j
+    return -1
+
+
+def _apply(cmd):
+    ppq = flp.score.PPQ
+    done = {"edited": 0, "deleted": 0, "added": 0, "skipped": 0}
+
+    if cmd.get("clear"):
+        flp.score.clearNotes(True)
+
+    for e in cmd.get("edits", []):
+        j = _find(e)
+        if j < 0:
+            done["skipped"] += 1
+            continue
+        n = flp.score.getNote(j)
+        s = e.get("set", {})
+        if "num" in s:
+            n.number = max(0, min(131, int(s["num"])))
+        if "t" in s:
+            n.time = max(0, int(s["t"]))
+        if "len" in s:
+            n.length = max(1, int(s["len"]))
+        if "vel" in s:
+            n.velocity = max(0.0, min(1.0, float(s["vel"])))
+        if "muted" in s:
+            n.muted = bool(s["muted"])
+        if "slide" in s:
+            n.slide = bool(s["slide"])
+        done["edited"] += 1
+
+    dels = sorted(set(j for j in (_find(d) for d in cmd.get("delete", []))
+                      if j >= 0), reverse=True)
+    for j in dels:
+        flp.score.deleteNote(j)
+        done["deleted"] += 1
+
+    # New notes come in BEATS so the coach never has to know this project's PPQ.
+    for d in cmd.get("add", []):
+        num = int(d.get("num", 60))
+        if num < 0 or num > 131:
+            continue
+        n = flp.Note()
+        n.number = num
+        n.time = max(0, int(round(float(d.get("t", 0.0)) * ppq)))
+        n.length = max(1, int(round(float(d.get("len", 0.25)) * ppq)))
+        n.velocity = max(0.0, min(1.0, float(d.get("vel", 0.8))))
+        n.slide = bool(d.get("slide", False))
+        n.porta = bool(d.get("porta", False))
+        n.color = int(d.get("color", 0)) & 15
+        flp.score.addNote(n)
+        done["added"] += 1
+    return done
+
+
+def _run():
+    cmd = _load(_CMD)
+    last = _load(_OUT)
+    cid = str(cmd.get("id", ""))
+    op = cmd.get("op", "read")
+    fresh = bool(cid) and cid != str(last.get("id", ""))
+
+    result = {"id": cid, "op": "read", "ok": True, "time": time.time(),
+              "ppq": flp.score.PPQ, "ts": [flp.score.tsnum, flp.score.tsden]}
+    if op == "apply" and fresh:
+        try:
+            result["applied"] = _apply(cmd)
+            result["op"] = "apply"
+        except Exception as e:
+            result["ok"] = False
+            result["error"] = "%s: %s" % (type(e).__name__, e)
+    result["notes"] = _dump_notes()
+    try:
+        with open(_OUT, "w") as f:
+            json.dump(result, f)
+    except Exception as e:
+        flp.Utils.ShowMessage("Claude Coach could not write its result:\n%s" % e)
+
+
+_run()

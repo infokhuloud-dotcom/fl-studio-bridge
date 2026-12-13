@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""fl - one CLI for FL Studio 2026.
+
+Three surfaces behind one command:
+  * MIDI controller script  -> live control + reads (336 API functions)
+  * Piano roll script       -> real notes in the piano roll
+  * local audio/MIDI tools  -> stems, transcription, composition
+
+  fl caps                       what is and is not possible, and why
+  fl status | snapshot [--json]
+  fl play | stop | rec | pos [BEATS]
+  fl tempo [BPM]
+  fl ch list | name I N | vol I V | pan I V | mute I | solo I | color I HEX | route I TRK
+  fl ch steps I [PATTERN]        e.g. "x...x...x...x..."  (read with no pattern)
+  fl mix list | name I N | vol I V | pan I V | eq I BAND gain|freq|width V
+  fl pat list | select I | name I N | len I BARS
+  fl notes melody|chords|bass|from-midi ...   -> stage notes, then: fl inject
+  fl inject                      how to commit staged notes into the piano roll
+  fl api [MODULE]                list every callable the FL build exposes
+  fl call MOD FN [ARGS...]       escape hatch to any of them
+"""
+import json, os, subprocess, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import flctl
+
+NOTEGEN = os.path.join(HERE, "notegen.py")
+
+
+def call(mod, fn, *args):
+    r = flctl.send({"op": "call", "module": mod, "fn": fn, "args": list(args)})
+    if not r.get("ok"):
+        die(r.get("error"))
+    return r["result"]
+
+
+def die(msg, code=1):
+    print("error: %s" % msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def num(s, typ=float):
+    try:
+        return typ(s)
+    except ValueError:
+        die("expected a number, got %r" % s)
+
+
+# ----------------------------------------------------------------- info
+
+CAPS = """\
+WHAT WORKS (FL's official scripting APIs - fast and exact)
+  transport      play/stop/record/position/loop/speed
+  channels       volume pan mute solo name colour routing, step sequencer grid,
+                 note triggering, selection
+  mixer          volume pan mute solo arm, names, colours, EQ, routing, sends,
+                 live peak metering
+  patterns       select clone clear rename recolour length
+  playlist       track names colours mute solo, live/performance clips
+  piano roll     CREATE REAL NOTES  (via the 'Claude Inject' piano roll script)
+  reads          full project snapshot as structured data
+
+WHAT IS NOT POSSIBLE through any scripting API
+  - creating a channel
+  - loading an instrument or effect onto a channel
+  - opening/saving/exporting a project, or rendering audio
+  These functions simply do not exist in FL's API. Verified against the FL 2026
+  build (336 callables across 8 modules) and against three public FL-Studio MCP
+  projects on GitHub - none of them can do it either.
+
+  Writing .flp files directly (PyFLP) would bypass this, but PyFLP cannot parse
+  FL 2026 projects: it reads the header, then throws IndexError on the channel
+  list. Unusable on this version.
+
+  So those three things need the GUI. Ask me and I will drive it directly
+  (plugin picker / browser / render dialog) - that is my job, not this CLI's.
+
+SANDBOX FACTS worth knowing
+  FL's embedded Python can only WRITE inside its own script folder, cannot
+  delete or rename files, and has no sockets. The mailbox and payload layout
+  follow from that."""
+
+
+def cmd_caps(a):
+    print(CAPS)
+
+
+def cmd_status(a):
+    r = flctl.send({"op": "ping"})
+    if not r.get("ok"):
+        die("bridge not responding")
+    print("bridge      : online (FL scripting API v%s)" % r["result"]["fl"])
+    print("tempo       : %.2f BPM" % (call("mixer", "getCurrentTempo") / 1000.0))
+    print("playing     : %s" % ("yes" if call("transport", "isPlaying") else "no"))
+    print("channels    : %d" % call("channels", "channelCount"))
+    print("patterns    : %d (active %s)" % (call("patterns", "patternCount"),
+                                            call("patterns", "patternNumber")))
+
+
+def cmd_snapshot(a):
+    r = flctl.send({"op": "snapshot", "depth": "brief"}, timeout=20)
+    if not r.get("ok"):
+        die(r.get("error"))
+    s = r["result"]
+    if a.json:
+        print(json.dumps(s, indent=2)); return
+    print("tempo %.2f BPM   playing=%s" % (s["transport"]["tempo"]/1000.0,
+                                           s["transport"]["playing"]))
+    print("\nCHANNELS")
+    for c in s["channels"]:
+        print("  %2d  %-30s vol %.2f  pan %+.2f  mixer %s%s"
+              % (c["index"], (c["name"] or "")[:30], c["volume"] or 0,
+                 c["pan"] or 0, c["target_mixer"], "  [MUTED]" if c["muted"] else ""))
+    print("\nMIXER (named)")
+    for t in s["mixer"]:
+        if t["name"]:
+            print("  %3d %-30s vol %.2f" % (t["index"], t["name"][:30], t["volume"] or 0))
+    if s.get("patterns"):
+        print("\nPATTERNS")
+        for p in s["patterns"]:
+            print("  %2d  %s" % (p["index"], p["name"]))
+
+
+# ----------------------------------------------------------------- transport
+
+def cmd_play(a):  call("transport", "start");  print("playing")
+def cmd_stop(a):  call("transport", "stop");   print("stopped")
+def cmd_rec(a):   call("transport", "record"); print("record toggled")
+
+
+def cmd_pos(a):
+    if a.beats is None:
+        print("%.3f" % call("transport", "getSongPos"))
+    else:
+        call("transport", "setSongPos", num(a.beats)); print("moved")
+
+
+def cmd_tempo(a):
+    if a.bpm is None:
+        print("%.2f" % (call("mixer", "getCurrentTempo") / 1000.0))
+    else:
+        call("mixer", "setCurrentTempo", int(num(a.bpm) * 1000))
+        print("tempo -> %s" % a.bpm)
+
+
+# ----------------------------------------------------------------- channels
+
+def hexcolor(h):
+    # FL takes plain 0xRRGGBB. (Packing it as BGR swaps red and blue - verified
+    # visually in the mixer: #C62828 came out blue.)
+    return int(h.lstrip("#"), 16)
+
+
+def cmd_ch(a):
+    op = a.op
+    if op == "list":
+        n = call("channels", "channelCount")
+        for i in range(n):
+            print("  %2d  %-30s vol %.2f  pan %+.2f  -> mixer %s"
+                  % (i, call("channels","getChannelName",i)[:30],
+                     call("channels","getChannelVolume",i),
+                     call("channels","getChannelPan",i),
+                     call("channels","getTargetFxTrack",i)))
+        return
+    if not a.args: die("channel index required")
+    i = int(num(a.args[0], int))
+    rest = a.args[1:]
+    if   op == "name":  call("channels","setChannelName", i, rest[0])
+    elif op == "vol":   call("channels","setChannelVolume", i, num(rest[0]))
+    elif op == "pan":   call("channels","setChannelPan", i, num(rest[0]))
+    elif op == "mute":  call("channels","muteChannel", i)
+    elif op == "solo":  call("channels","soloChannel", i)
+    elif op == "color": call("channels","setChannelColor", i, hexcolor(rest[0]))
+    elif op == "route": call("channels","setTargetFxTrack", i, int(num(rest[0],int)))
+    elif op == "steps":
+        if not rest:
+            bits = [call("channels","getGridBit",i,s) for s in range(16)]
+            print("".join("x" if b else "." for b in bits)); return
+        pat = rest[0]
+        for s, ch in enumerate(pat[:16]):
+            call("channels","setGridBit", i, s, 1 if ch not in ".-_ " else 0)
+    else: die("unknown channel op %r" % op)
+    print("ok")
+
+
+# ----------------------------------------------------------------- mixer
+
+def cmd_mix(a):
+    op = a.op
+    if op == "list":
+        for i in range(call("mixer","trackCount")):
+            nm = call("mixer","getTrackName", i)
+            if nm and not nm.startswith("Insert"):
+                print("  %3d %-30s vol %.2f" % (i, nm[:30], call("mixer","getTrackVolume",i)))
+        return
+    if not a.args: die("mixer track index required")
+    i = int(num(a.args[0], int)); rest = a.args[1:]
+    if   op == "name": call("mixer","setTrackName", i, rest[0])
+    elif op == "vol":  call("mixer","setTrackVolume", i, num(rest[0]))
+    elif op == "pan":  call("mixer","setTrackPan", i, num(rest[0]))
+    elif op == "eq":
+        band = int(num(rest[0], int)); what = rest[1]; val = num(rest[2])
+        fn = {"gain":"setEqGain","freq":"setEqFrequency","width":"setEqBandwidth"}[what]
+        call("mixer", fn, i, band, val)
+    else: die("unknown mixer op %r" % op)
+    print("ok")
+
+
+# ----------------------------------------------------------------- patterns
+
+def cmd_pat(a):
+    op = a.op
+    if op == "list":
+        for i in range(1, call("patterns","patternCount")+1):
+            print("  %2d  %s" % (i, call("patterns","getPatternName", i)))
+        return
+    if not a.args: die("pattern number required")
+    i = int(num(a.args[0], int)); rest = a.args[1:]
+    if   op == "select": call("patterns","jumpToPattern", i)
+    elif op == "name":   call("patterns","setPatternName", i, rest[0])
+    elif op == "len":    call("patterns","setPatternLength", i, int(num(rest[0],int)))
+    else: die("unknown pattern op %r" % op)
+    print("ok")
+
+
+# ----------------------------------------------------------------- notes
+
+def cmd_notes(a):
+    subprocess.run([sys.executable, NOTEGEN] + a.rest, check=False)
+
+
+def cmd_inject(a):
+    print("Staged notes are in the payload. To commit them in FL:\n"
+          "  piano roll menu (the small triangle, top-left)\n"
+          "    -> Tools -> Scripts -> Claude Inject\n"
+          "  then Cmd+Opt+Y re-runs it for every later payload.\n\n"
+          "The dialog gives live preview plus transpose / shift / velocity /\n"
+          "length / replace. Notes land in whichever piano roll is open.")
+
+
+# ----------------------------------------------------------------- raw API
+
+def cmd_api(a):
+    mods = [a.module] if a.module else ["transport","channels","patterns",
+                                        "playlist","mixer","plugins","ui","general"]
+    total = 0
+    for m in mods:
+        r = flctl.send({"op":"dir","module":m})
+        if not r.get("ok"): die(r.get("error"))
+        fns = r["result"]; total += len(fns)
+        print("%s (%d)" % (m, len(fns)))
+        for i in range(0, len(fns), 4):
+            print("   " + "  ".join("%-28s" % f for f in fns[i:i+4]).rstrip())
+    print("\n%d callables total" % total)
+
+
+def cmd_call(a):
+    def coerce(x):
+        try: return json.loads(x)
+        except ValueError: return x
+    print(json.dumps(call(a.module, a.func, *[coerce(x) for x in a.args]), indent=2))
+
+
+# ----------------------------------------------------------------- main
+
+def main():
+    import argparse
+    ap = argparse.ArgumentParser(prog="fl", description=__doc__,
+              formatter_class=argparse.RawDescriptionHelpFormatter)
+    s = ap.add_subparsers(dest="cmd", required=True)
+
+    s.add_parser("caps").set_defaults(handler=cmd_caps)
+    s.add_parser("status").set_defaults(handler=cmd_status)
+    p = s.add_parser("snapshot"); p.add_argument("--json", action="store_true"); p.set_defaults(handler=cmd_snapshot)
+    s.add_parser("play").set_defaults(handler=cmd_play)
+    s.add_parser("stop").set_defaults(handler=cmd_stop)
+    s.add_parser("rec").set_defaults(handler=cmd_rec)
+    p = s.add_parser("pos");   p.add_argument("beats", nargs="?"); p.set_defaults(handler=cmd_pos)
+    p = s.add_parser("tempo"); p.add_argument("bpm", nargs="?");   p.set_defaults(handler=cmd_tempo)
+
+    p = s.add_parser("ch");  p.add_argument("op"); p.add_argument("args", nargs="*"); p.set_defaults(handler=cmd_ch)
+    p = s.add_parser("mix"); p.add_argument("op"); p.add_argument("args", nargs="*"); p.set_defaults(handler=cmd_mix)
+    p = s.add_parser("pat"); p.add_argument("op"); p.add_argument("args", nargs="*"); p.set_defaults(handler=cmd_pat)
+
+    p = s.add_parser("notes"); p.add_argument("rest", nargs=argparse.REMAINDER); p.set_defaults(handler=cmd_notes)
+    s.add_parser("inject").set_defaults(handler=cmd_inject)
+
+    p = s.add_parser("api");  p.add_argument("module", nargs="?"); p.set_defaults(handler=cmd_api)
+    p = s.add_parser("call"); p.add_argument("module"); p.add_argument("func"); p.add_argument("args", nargs="*"); p.set_defaults(handler=cmd_call)
+
+    a = ap.parse_args()
+    a.handler(a)
+
+
+if __name__ == "__main__":
+    main()
